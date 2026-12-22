@@ -18,6 +18,8 @@ export interface TournamentPlayer {
   joinedAt: string;
   points: number;
   tiebreak: number;
+  // First tiebreak after points; 0/absent until a game is scored.
+  performance?: number;
   eliminatedRound: number | null;
   // Not part of the tournament payload (every viewer refetches that on every
   // update); they arrive with getTournamentPlayerDetails when a player's row
@@ -226,7 +228,10 @@ export function rankTournamentPlayers(
   tournament: Tournament,
 ): TournamentPlayer[] {
   return [...tournament.players].sort(
-    (a, b) => b.points - a.points || b.tiebreak - a.tiebreak,
+    (a, b) =>
+      b.points - a.points ||
+      (b.performance ?? 0) - (a.performance ?? 0) ||
+      b.tiebreak - a.tiebreak,
   );
 }
 

@@ -71,6 +71,13 @@ export interface ITournamentPlayer {
   // Sum of the current points of every opponent faced so far, a simple
   // Buchholz-style tiebreaker for swiss/robin standings.
   tiebreak: number;
+  // Lichess-style tournament performance, the first tiebreak after points:
+  // the average over this player's games of the opponent's rating, +500 for
+  // a win and -500 for a loss. ratingSum/games are the running inputs. Byes
+  // and forfeits without a game don't count. 0 until a game is scored.
+  performance: number;
+  performanceSum: number;
+  performanceGames: number;
   gamesPlayed: number;
   berserkWins: number;
   // Arena-only (see applyPairingScore's arena branch): consecutive wins in
@@ -360,6 +367,9 @@ const playerSchema = new Schema<ITournamentPlayer>(
     joinedAt: { type: Date, default: () => new Date() },
     points: { type: Number, default: 0 },
     tiebreak: { type: Number, default: 0 },
+    performance: { type: Number, default: 0 },
+    performanceSum: { type: Number, default: 0 },
+    performanceGames: { type: Number, default: 0 },
     gamesPlayed: { type: Number, default: 0 },
     berserkWins: { type: Number, default: 0 },
     currentWinStreak: { type: Number, default: 0 },

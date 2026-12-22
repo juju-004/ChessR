@@ -41,7 +41,7 @@ import {
   DescriptionCard,
 } from "../components/ui/index.js";
 
-// Client-side page size for the Open tournaments list, which already
+// Client-side page size for the Active tournaments list, which already
 // returns its (small, capped) set in one request, so this just slices the
 // array that's already in memory. The Finished list is different: it grows
 // forever, so it's fetched from the server 5 at a time behind a "Load more"
@@ -49,9 +49,7 @@ import {
 const PAGE_SIZE = 8;
 
 /** A card of tournament rows with its own local page state, used for the
- *  two lists that can realistically grow long (Open tournaments, Finished
- *  tourneys). Active tourneys / in-progress stay unpaginated since there's
- *  rarely more than a handful at once. */
+ *  Active list (everything pending or under way). */
 function PaginatedTournamentCard({
   title,
   tournaments,
@@ -308,10 +306,6 @@ export function Tournaments() {
   const [open, setOpen] = useState<Tournament[]>([]);
   const [mine, setMine] = useState<Tournament[]>([]);
   const [refreshing, setRefreshing] = useState(false);
-  // True only until each list's FIRST fetch settles (success or failure),
-  // background refreshes from socket events never flip these back, so an
-  // already-loaded list doesn't flash a spinner every time it updates.
-  const [openLoading, setOpenLoading] = useState(true);
   const [leagues, setLeagues] = useState<LeagueSummary[]>([]);
   const [leaguesLoading, setLeaguesLoading] = useState(true);
   const [createLeagueOpen, setCreateLeagueOpen] = useState(false);
@@ -374,8 +368,7 @@ export function Tournaments() {
   const refresh = useCallback(() => {
     const tasks: Promise<unknown>[] = [
       listOpenTournaments()
-        .then((res) => setOpen(res.tournaments))
-        .finally(() => setOpenLoading(false)),
+        .then((res) => setOpen(res.tournaments)),
       listLeagues()
         .then((res) => setLeagues(res.leagues))
         .catch(() => undefined)
@@ -416,32 +409,24 @@ export function Tournaments() {
     };
   }, [socket, refresh]);
 
-  const openPending = useMemo(
-    () => open.filter((t) => t.status === "pending"),
-    [open],
-  );
-  const openActive = useMemo(
-    () => open.filter((t) => t.status === "active"),
-    [open],
-  );
-  // "Active tourneys", yours, currently pending or under way, i.e.
-  // anything you'd still want to check in on. Split out from "Finished
-  // tourneys" below so the two don't get mixed together under one
-  // ever-growing list.
-  const mineActive = useMemo(
-    () => mine.filter((t) => t.status === "pending" || t.status === "active"),
-    [mine],
-  );
+  // One list for everything not finished yet: yours plus the public ones. A
+  // tournament that's in both only shows once. Running ones come first, and
+  // within each status yours come before other people's.
+  const live = useMemo(() => {
+    const byId = new Map<string, Tournament>();
+    for (const t of [...mine, ...open]) {
+      if (t.status !== "pending" && t.status !== "active") continue;
+      if (!byId.has(t._id)) byId.set(t._id, t);
+    }
+    return [...byId.values()].sort(
+      (a, b) => Number(b.status === "active") - Number(a.status === "active"),
+    );
+  }, [open, mine]);
 
   const showLeagueCard =
     org?.status === "approved" || leagues.some((l) => l.joined || l.mine);
   const hasLeagues = showLeagueCard && leagues.length > 0;
-  const hasAnyCard =
-    openPending.length > 0 ||
-    hasLeagues ||
-    mineActive.length > 0 ||
-    openActive.length > 0 ||
-    finished.length > 0;
+  const hasAnyCard = live.length > 0 || hasLeagues || finished.length > 0;
 
   return (
     <Page
@@ -465,14 +450,13 @@ export function Tournaments() {
       <div className="mx-auto space-y-4">
         {!ready && <CenteredSpinner className="py-8" />}
 
-        {ready && openPending.length > 0 && (
+        {ready && live.length > 0 && (
           <PaginatedTournamentCard
-            title="Open"
-            tournaments={openPending}
+            title="Active"
+            tournaments={live}
             emptyMessage=""
             onRefresh={handleManualRefresh}
             refreshing={refreshing}
-            loading={openLoading}
           />
         )}
 
@@ -487,38 +471,6 @@ export function Tournaments() {
             canCreate={org?.status === "approved"}
             onCreate={() => setCreateLeagueOpen(true)}
           />
-        )}
-
-        {ready && mineActive.length > 0 && (
-          <ListCard
-            title="Active"
-            actions={
-              <RefreshButton
-                onRefresh={handleManualRefresh}
-                refreshing={refreshing}
-              />
-            }
-          >
-            {mineActive.map((t) => (
-              <TournamentRow key={t._id} t={t} />
-            ))}
-          </ListCard>
-        )}
-
-        {ready && openActive.length > 0 && (
-          <ListCard
-            title="In progress"
-            actions={
-              <RefreshButton
-                onRefresh={handleManualRefresh}
-                refreshing={refreshing}
-              />
-            }
-          >
-            {openActive.map((t) => (
-              <TournamentRow key={t._id} t={t} />
-            ))}
-          </ListCard>
         )}
 
         {ready && finished.length > 0 && (
@@ -543,8 +495,8 @@ export function Tournaments() {
               control, format and prize pool.
             </p>
             <p>
-              Open tournaments, the ones you're in, ones in progress, leagues
-              and your finished results will all appear here.
+              Active tournaments, leagues and your finished results will all
+              appear here.
             </p>
           </DescriptionCard>
         )}

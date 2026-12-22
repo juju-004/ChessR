@@ -2846,6 +2846,18 @@ function pushScore(
   p.scores = [...(p.scores ?? []), token].slice(-PLAYER_SCORES_LENGTH);
 }
 
+/** Adds one played game to a player's tournament performance (see the field
+ *  comment on ITournamentPlayer). */
+function addPerformance(
+  p: ITournamentPlayer,
+  opponentRating: number,
+  outcome: 1 | 0 | -1,
+): void {
+  p.performanceSum = (p.performanceSum ?? 0) + opponentRating + outcome * 500;
+  p.performanceGames = (p.performanceGames ?? 0) + 1;
+  p.performance = Math.round(p.performanceSum / p.performanceGames);
+}
+
 function applyPairingScore(
   tournament: ITournament,
   pairing: ITournamentPairing,
@@ -2857,6 +2869,9 @@ function applyPairingScore(
   // Swiss/round-robin's berserk bonus doesn't have this gate, so it's fine
   // for callers scoring those formats to leave it undefined.
   moveCount?: number,
+  // Both sides' ratings going into the game, for tournament performance.
+  // Left undefined when no game was actually played (bye, forfeit).
+  gameRatings?: { p1: number; p2: number },
 ): void {
   const p1 = findPlayer(tournament, pairing.player1);
   const p2 = pairing.player2 ? findPlayer(tournament, pairing.player2) : null;
@@ -2883,6 +2898,12 @@ function applyPairingScore(
     }
     pairing.pointsAwarded = { p1: 1, p2: 0 };
     return;
+  }
+
+  if (gameRatings && p1 && p2) {
+    const p1Outcome = result === "draw" ? 0 : result === "p1" ? 1 : -1;
+    addPerformance(p1, gameRatings.p2, p1Outcome);
+    addPerformance(p2, gameRatings.p1, p1Outcome === 0 ? 0 : p1Outcome === 1 ? -1 : 1);
   }
 
   if (tournament.format === "arena") {
@@ -2934,7 +2955,10 @@ function applyPairingScore(
 
 export function rankPlayers(tournament: ITournament): ITournamentPlayer[] {
   return [...tournament.players].sort(
-    (a, b) => b.points - a.points || b.tiebreak - a.tiebreak,
+    (a, b) =>
+      b.points - a.points ||
+      (b.performance ?? 0) - (a.performance ?? 0) ||
+      b.tiebreak - a.tiebreak,
   );
 }
 
@@ -3225,6 +3249,17 @@ function computeFinalRanking(tournament: ITournament): Types.ObjectId[] {
   return rankPlayers(tournament).map((p) => p.user);
 }
 
+/** Players who finished on 0 points win nothing, whatever rank they hold.
+ *  Knockout has no points table, so the rule doesn't apply there. */
+function prizeIneligible(tournament: ITournament): Set<string> {
+  if (tournament.format === "normal") return new Set();
+  return new Set(
+    tournament.players
+      .filter((p: ITournamentPlayer) => p.points <= 0)
+      .map((p: ITournamentPlayer) => p.user.toString()),
+  );
+}
+
 /** Settles both independent money flows once a tournament finishes, see
  *  the ITournament doc comment in Tournament.ts. Each flow is claimed with
  *  its own atomic findOneAndUpdate guard, same pattern as the old single
@@ -3238,12 +3273,13 @@ async function distributePrize(tournament: ITournament): Promise<void> {
     );
     if (claimed) {
       const ranking = computeFinalRanking(tournament);
+      const ineligible = prizeIneligible(tournament);
       let paidOut = 0;
       for (const tier of tournament.prizeSchedule) {
         if (tier.tokens <= 0) continue;
         for (let rank = tier.fromRank; rank <= tier.toRank; rank++) {
           const userId = ranking[rank - 1];
-          if (!userId) continue;
+          if (!userId || ineligible.has(userId.toString())) continue;
           await creditTournamentReturn(
             userId.toString(),
             tournament.id,
@@ -3255,8 +3291,8 @@ async function distributePrize(tournament: ITournament): Promise<void> {
         }
       }
       // A schedule tier can outreach the actual field (e.g. "9th-15th" in a
-      // 10-player event), whatever couldn't be handed to a real finisher
-      // goes back to whoever funded the pool, rather than vanishing.
+      // 10-player event) or land on a player with 0 points, whatever wasn't
+      // handed out goes back to whoever funded the pool, rather than vanishing.
       const unused = tournament.prizePoolTokens - paidOut;
       if (unused > 0) {
         await creditTournamentReturn(
@@ -3288,12 +3324,13 @@ async function distributePrize(tournament: ITournament): Promise<void> {
     );
     if (claimed) {
       const ranking = computeFinalRanking(tournament);
+      const ineligible = prizeIneligible(tournament);
       const winners: { user: Types.ObjectId; rank: number; naira: number }[] = [];
       for (const tier of tournament.prizeSchedule) {
         if (tier.tokens <= 0) continue;
         for (let rank = tier.fromRank; rank <= tier.toRank; rank++) {
           const userId = ranking[rank - 1];
-          if (!userId) continue;
+          if (!userId || ineligible.has(userId.toString())) continue;
           winners.push({ user: userId, rank, naira: tier.tokens });
         }
       }
@@ -3571,10 +3608,11 @@ async function advanceTournamentIfPairingLocked(
     let resultP: "p1" | "p2" | "draw" = "draw";
     let berserk = { p1: false, p2: false };
     let moveCount: number | undefined;
+    let gameRatings: { p1: number; p2: number } | undefined;
 
     if (pairing.gameId) {
       const gameDoc = await Game.findById(pairing.gameId)
-        .select("white black berserk moves")
+        .select("white black berserk moves whiteRatingBefore blackRatingBefore")
         .lean();
       if (!gameDoc) throw ApiError.internal("Pairing game record missing");
       const whiteIsP1 = gameDoc.white.toString() === pairing.player1.toString();
@@ -3586,6 +3624,14 @@ async function advanceTournamentIfPairingLocked(
         p2: whiteIsP1 ? !!gameDoc.berserk?.black : !!gameDoc.berserk?.white,
       };
       moveCount = gameDoc.moves?.length ?? 0;
+      // The game's own pre-game ratings; an unrated game has none, so fall
+      // back to the roster snapshot (not yet re-synced at this point).
+      const p1Before = whiteIsP1 ? gameDoc.whiteRatingBefore : gameDoc.blackRatingBefore;
+      const p2Before = whiteIsP1 ? gameDoc.blackRatingBefore : gameDoc.whiteRatingBefore;
+      gameRatings = {
+        p1: p1Before ?? findPlayer(tournament, pairing.player1)?.rating ?? 1500,
+        p2: p2Before ?? (pairing.player2 && findPlayer(tournament, pairing.player2)?.rating) ?? 1500,
+      };
     }
 
     // A knockout bracket needs a single decisive winner, there's no natural
@@ -3606,7 +3652,7 @@ async function advanceTournamentIfPairingLocked(
     pairing.endReason = endReason;
     pairing.berserk = berserk;
 
-    applyPairingScore(tournament, pairing, resultP, berserk, roundIndex, moveCount);
+    applyPairingScore(tournament, pairing, resultP, berserk, roundIndex, moveCount, gameRatings);
 
     // Someone who didn't even make their first move is almost certainly
     // away from the keyboard. Auto-pause them (same flag the Pause button
@@ -3772,6 +3818,7 @@ const PLAYER_SUMMARY_FIELDS = [
   "joinedAt",
   "points",
   "tiebreak",
+  "performance",
   "currentWinStreak",
   "scores",
   "paused",

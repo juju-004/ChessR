@@ -846,6 +846,7 @@ function PlayerTournamentDetails({
     isArena && { label: "Berserk wins", value: fullPlayer.berserkWins ?? "…" },
     isArena && { label: "Streak wins", value: fullPlayer.streakWins ?? "…" },
     isPointsFormat && { label: "Points", value: player.points },
+    isPointsFormat && { label: "Performance", value: player.performance || "–" },
   ].filter(Boolean) as { label: string; value: number | string }[];
 
   return (
@@ -876,7 +877,7 @@ function PlayerTournamentDetails({
         </div>
 
         <div
-          className={`grid md:border-none border-t-2 border-base-300/35 gap-2 ${stats.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}
+          className={`grid md:border-none border-t-2 border-base-300/35 gap-2 ${stats.length === 3 || stats.length === 5 ? "grid-cols-3" : "grid-cols-2"}`}
         >
           {stats.map((s) => (
             <div
@@ -1883,13 +1884,6 @@ export function TournamentDetail() {
                 )}
               </div>
 
-              {tournament.status === "pending" &&
-                tournament.scheduledStartAt && (
-                  <p className="text-xs text-base-content/50">
-                    {new Date(tournament.scheduledStartAt).toLocaleString()}
-                  </p>
-                )}
-
               {/* Prize breakdown. grid-template-rows 0fr->1fr instead of
                *  Framer Motion's height:"auto": animating to "auto" isn't
                *  GPU-accelerated (it remeasures every frame), this
@@ -1928,6 +1922,13 @@ export function TournamentDetail() {
                           </span>
                         </div>
                       ))}
+                      {isPointsFormat && (
+                        <p className="pt-1 text-xs text-base-content/50">
+                          {tournament.prizePoolCurrency === "naira"
+                            ? "Players on 0 points don't win a prize."
+                            : "Players on 0 points don't win a prize; it's refunded to the organiser."}
+                        </p>
+                      )}
                     </div>
                   </div>
                 </div>
