@@ -348,91 +348,94 @@ export function playGameStartSound() {
   ]);
 }
 
-/** Hard-clipping curve for the berserk growl. */
-function makeGrowlCurve() {
-  const n = 1024;
-  const curve = new Float32Array(n);
-  const k = 60;
-  for (let i = 0; i < n; i++) {
-    const x = (i * 2) / n - 1;
-    curve[i] = ((1 + k) * x) / (1 + k * Math.abs(x));
-  }
-  return curve;
-}
-// Built once, reused (return type inferred so it matches the DOM typings
-// of whichever TypeScript version is installed).
-let growlCurve: ReturnType<typeof makeGrowlCurve> | null = null;
-function getGrowlCurve() {
-  return (growlCurve ??= makeGrowlCurve());
-}
-
-/** Berserk: an aggressive snarl in the spirit of lichess's berserk cue. A
- *  steel "shing" (high-passed noise sweeping up) cuts in first, then a hard
- *  slam lands while a heavily distorted, tremolo-chopped sawtooth growl
- *  drops underneath it. Dark, gritty and loud on purpose, a one-off
- *  declaration that can't be mistaken for the bright check/low-time
- *  alerts. */
+/** Berserk: a rough rush that swells for ~0.2s, then a sharp ringing hit
+ *  over a low rumble (~0.75s in all). */
 export function playBerserkSound() {
   if (!soundEnabled) return;
   const audioCtx = ensureAudioContext();
-  const now = audioCtx.currentTime;
+  const t = audioCtx.currentTime + 0.02;
 
-  // Growl: two detuned saws -> hard clip -> low-pass, amplitude chopped by a
-  // fast LFO so it snarls instead of droning.
-  const growlStart = now + 0.1;
-  const growlLen = 0.6;
-  const shaper = audioCtx.createWaveShaper();
-  shaper.curve = getGrowlCurve();
-  shaper.oversample = "2x";
-  const lowpass = audioCtx.createBiquadFilter();
-  lowpass.type = "lowpass";
-  lowpass.frequency.setValueAtTime(1800, growlStart);
-  lowpass.frequency.exponentialRampToValueAtTime(400, growlStart + growlLen);
-  const growlGain = audioCtx.createGain();
-  growlGain.gain.setValueAtTime(0, growlStart);
-  growlGain.gain.linearRampToValueAtTime(0.5, growlStart + 0.02);
-  growlGain.gain.exponentialRampToValueAtTime(0.0001, growlStart + growlLen);
-  const chop = audioCtx.createGain();
-  chop.gain.value = 0.7;
-  const lfo = audioCtx.createOscillator();
-  lfo.type = "square";
-  lfo.frequency.value = 32;
-  const lfoDepth = audioCtx.createGain();
-  lfoDepth.gain.value = 0.3;
-  lfo.connect(lfoDepth);
-  lfoDepth.connect(chop.gain);
-  for (const [f0, f1] of [
-    [118, 62],
-    [124, 66],
-  ]) {
+  // Its own compressor: the layers peak well above 1 and would clip.
+  const bus = audioCtx.createDynamicsCompressor();
+  bus.threshold.value = -10;
+  bus.ratio.value = 8;
+  bus.attack.value = 0.002;
+  bus.connect(getOutput(audioCtx));
+
+  // Gain node following [seconds after start, level] points.
+  const env = (points: [number, number][]) => {
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    for (const [at, level] of points) {
+      g.gain.exponentialRampToValueAtTime(level, t + at);
+    }
+    g.connect(bus);
+    return g;
+  };
+  const tone = (
+    type: OscillatorType,
+    from: number,
+    to: number,
+    start: number,
+    stop: number,
+    dest: AudioNode,
+  ) => {
     const osc = audioCtx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(f0, growlStart);
-    osc.frequency.exponentialRampToValueAtTime(f1, growlStart + growlLen);
-    osc.connect(shaper);
-    osc.start(growlStart);
-    osc.stop(growlStart + growlLen + 0.02);
-  }
-  shaper.connect(lowpass);
-  lowpass.connect(chop);
-  chop.connect(growlGain);
-  growlGain.connect(getOutput(audioCtx));
-  lfo.start(growlStart);
-  lfo.stop(growlStart + growlLen + 0.02);
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, t + start);
+    osc.frequency.exponentialRampToValueAtTime(to, t + stop);
+    osc.connect(dest);
+    osc.start(t + start);
+    osc.stop(t + stop);
+  };
+  // Band-passed noise whose level jumps every `grain` seconds (roughness).
+  const noise = (
+    start: number,
+    length: number,
+    frequency: number,
+    dest: AudioNode,
+    grain: number,
+  ) => {
+    const size = Math.ceil(audioCtx.sampleRate * length);
+    const buffer = audioCtx.createBuffer(1, size, audioCtx.sampleRate);
+    const data = buffer.getChannelData(0);
+    const step = Math.floor(audioCtx.sampleRate * grain);
+    let level = 1;
+    for (let i = 0; i < size; i++) {
+      if (i % step === 0) level = 0.2 + Math.random() * 0.8;
+      data[i] = (Math.random() * 2 - 1) * level;
+    }
+    const source = audioCtx.createBufferSource();
+    source.buffer = buffer;
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.Q.value = 0.8;
+    filter.frequency.value = frequency;
+    source.connect(filter);
+    filter.connect(dest);
+    source.start(t + start);
+  };
 
-  // Slam: low pitch-dropping thump under the growl's attack.
-  playTones([
-    { freq: 150, freqEnd: 40, startOffset: 0.1, duration: 0.3, type: "sine", gain: 0.55 },
-    // Rising stab: the "RAAH" in front of the growl.
-    { freq: 180, freqEnd: 360, startOffset: 0, duration: 0.12, type: "sawtooth", gain: 0.1 },
-  ]);
-  playImpact([
-    // Steel shing: bright noise sweeping up into the hit.
-    { startOffset: 0, duration: 0.14, gain: 0.22, freq: 6500, q: 0.8, filterType: "highpass", attack: 0.09 },
-    // Slam: sharp crack + heavy body.
-    { startOffset: 0.1, duration: 0.03, gain: 0.5, freq: 2400, q: 3, attack: 0.001 },
-    { startOffset: 0.1, duration: 0.28, gain: 0.7, freq: 120, q: 1.5, attack: 0.002 },
-  ]);
+  // Rush.
+  noise(0, 0.22, 2200, env([[0.04, 0.3], [0.17, 1.5], [0.22, 0.2]]), 0.008);
+  for (const [from, to] of [[440, 520], [1000, 1200]]) {
+    tone("sawtooth", from, to, 0, 0.22, env([[0.17, 0.18], [0.22, 0.001]]));
+  }
+
+  // Hit: crack, ring, rumble.
+  noise(0.23, 0.05, 6000, env([[0.23, 0.001], [0.235, 1.8], [0.28, 0.001]]), 0.001);
+  for (const [freq, level] of [[1960, 0.2], [2940, 0.24], [3520, 0.18], [5200, 0.08]]) {
+    const ring = env([
+      [0.23, 0.001],
+      [0.24, level],
+      [0.36, level * 1.2],
+      [0.55, level * 0.2],
+      [0.75, 0.001],
+    ]);
+    tone("triangle", freq, freq * 0.99, 0.23, 0.75, ring);
+  }
+  tone("sine", 75, 48, 0.23, 0.75, env([[0.23, 0.001], [0.25, 0.7], [0.38, 1], [0.75, 0.001]]));
+  tone("sawtooth", 150, 96, 0.23, 0.6, env([[0.23, 0.001], [0.25, 0.25], [0.6, 0.001]]));
 }
 
 /** A sharp double-beep, the clock just crossed into "you're running low"

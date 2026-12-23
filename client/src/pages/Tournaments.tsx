@@ -264,8 +264,8 @@ function CreateLeagueModal({
     <Modal open={open} onClose={onClose} title="New league" icon={<Layers />}>
       <div className="space-y-3">
         <p className="text-xs text-base-content/60">
-          A series of tournaments. Players join each tournament separately and
-          their points carry forward into one league table.
+          A series of Swiss or Arena tournaments. Players join each tournament
+          separately and their points carry forward into one league table.
         </p>
         <EmojiInput
           label="Name"
@@ -367,7 +367,8 @@ export function Tournaments() {
 
   const refresh = useCallback(() => {
     const tasks: Promise<unknown>[] = [
-      listOpenTournaments().then((res) => setOpen(res.tournaments)),
+      listOpenTournaments()
+        .then((res) => setOpen(res.tournaments)),
       listLeagues()
         .then((res) => setLeagues(res.leagues))
         .catch(() => undefined)
@@ -463,16 +464,14 @@ export function Tournaments() {
          *  at least one league, and (for a league player) it has leagues.
          *  An approved organisation keeps the card even when empty, since
          *  it holds the "New" button for starting a league. */}
-        {ready &&
-          showLeagueCard &&
-          (hasLeagues || org?.status === "approved") && (
-            <LeagueCard
-              leagues={leagues}
-              loading={leaguesLoading}
-              canCreate={org?.status === "approved"}
-              onCreate={() => setCreateLeagueOpen(true)}
-            />
-          )}
+        {ready && showLeagueCard && (hasLeagues || org?.status === "approved") && (
+          <LeagueCard
+            leagues={leagues}
+            loading={leaguesLoading}
+            canCreate={org?.status === "approved"}
+            onCreate={() => setCreateLeagueOpen(true)}
+          />
+        )}
 
         {ready && finished.length > 0 && (
           <FinishedTournamentCard

@@ -843,8 +843,6 @@ function PlayerTournamentDetails({
     );
   const stats = [
     { label: "Games", value: fullPlayer.gamesPlayed ?? "…" },
-    isArena && { label: "Berserk wins", value: fullPlayer.berserkWins ?? "…" },
-    isArena && { label: "Streak wins", value: fullPlayer.streakWins ?? "…" },
     isPointsFormat && { label: "Points", value: player.points },
     isPointsFormat && { label: "Performance", value: player.performance || "–" },
   ].filter(Boolean) as { label: string; value: number | string }[];
@@ -877,7 +875,7 @@ function PlayerTournamentDetails({
         </div>
 
         <div
-          className={`grid md:border-none border-t-2 border-base-300/35 gap-2 ${stats.length === 3 || stats.length === 5 ? "grid-cols-3" : "grid-cols-2"}`}
+          className={`grid md:border-none border-t-2 border-base-300/35 gap-2 ${isPointsFormat ? "grid-cols-3" : "grid-cols-1"}`}
         >
           {stats.map((s) => (
             <div

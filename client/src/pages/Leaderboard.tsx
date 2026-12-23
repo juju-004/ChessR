@@ -1,21 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronLeft, ChevronRight, Crown, Trophy } from "lucide-react";
+import { ChevronLeft, ChevronRight, Crown } from "lucide-react";
 import {
-  getPastSeasons,
   getSeasonLeaderboard,
-  type PastSeason,
   type SeasonBoard,
   type SeasonLeaderboard,
   type SeasonRow,
 } from "../api/seasonLeaderboard.js";
 import { PageError } from "../components/PageError.js";
 import { HelpTip } from "../components/HelpTip.js";
+import { PastWinners } from "../components/PastWinners.js";
 import { cn } from "../lib/cn.js";
 import {
   Page,
-  Card,
-  CardContent,
   Avatar,
   Badge,
   RCoin,
@@ -54,8 +51,6 @@ function RunningClock({ className }: { className?: string }) {
   );
 }
 
-const fmtPoints = (n: number) =>
-  Number.isInteger(n) ? String(n) : n.toFixed(1);
 const fmtDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, {
     month: "short",
@@ -273,7 +268,6 @@ function Row({
  *  with R prizes for the top five of each board. */
 export function Leaderboard() {
   const [data, setData] = useState<SeasonLeaderboard | null>(null);
-  const [past, setPast] = useState<PastSeason[]>([]);
   // Which board the mobile swipe view is on (both show side by side on PC).
   const [activeBoard, setActiveBoard] = useState(0);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -291,9 +285,6 @@ export function Leaderboard() {
 
   useEffect(() => {
     void load();
-    getPastSeasons()
-      .then((r) => setPast(r.seasons))
-      .catch(() => {});
     const t = setInterval(() => setNow(Date.now()), 30_000);
     const r = setInterval(() => void load(), 60_000);
     return () => {
@@ -467,43 +458,7 @@ export function Leaderboard() {
           })}
         </div>
 
-        {past.length > 0 && (
-          <div className="space-y-2">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <Trophy className="h-4 w-4 text-amber-400" /> Past winners
-            </h2>
-            {past.map((s) => (
-              <Card key={s.season} variant="solid">
-                <CardContent className="space-y-1 px-1 py-4 text-sm">
-                  <p className="font-medium">Season {s.season}</p>
-                  {(["games", "points"] as SeasonBoard[]).map((bd) => {
-                    const w = s.winners.find(
-                      (x) => x.board === bd && x.rank === 1,
-                    );
-                    return (
-                      <p key={bd} className="text-xs text-base-content/70">
-                        {bd === "games" ? "Most games" : "Most points"}:{" "}
-                        {w ? (
-                          <Link
-                            to={`/profile/${w.username}`}
-                            className="font-medium text-base-content hover:underline"
-                          >
-                            {w.username}
-                            {bd === "games" && w.value != null
-                              ? ` (${fmtPoints(w.value)})`
-                              : ""}
-                          </Link>
-                        ) : (
-                          "no winner"
-                        )}
-                      </p>
-                    );
-                  })}
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        )}
+        <PastWinners />
       </div>
     </Page>
   );
