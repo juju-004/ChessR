@@ -97,8 +97,7 @@ interface Tone {
 
 /** Oscillator tones for the alert/chime sounds only (check, low time, game
  *  start/over) — a clean pitched note is exactly right for a notification
- *  cue, it just isn't right for something that's supposed to sound like an
- *  object landing on a board (see playImpact below for that). */
+ *  cue. */
 function playTones(tones: Tone[]) {
   if (!soundEnabled) return;
   const audioCtx = ensureAudioContext();
@@ -128,74 +127,6 @@ function playTones(tones: Tone[]) {
     osc.start(start);
     osc.stop(start + tone.duration + 0.02);
   }
-}
-
-interface ImpactLayer {
-  startOffset: number; // seconds from the sound's start
-  duration: number; // seconds, envelope length
-  gain: number; // peak gain
-  /** Resonant filter center frequency in Hz. Low (~150-350Hz) reads as the
-   *  hollow wood-on-wood "body" of the knock; high (~1800-4000Hz) reads as
-   *  the initial hard "click" of the contact itself. Real impacts are a mix
-   *  of both, which is why every impact sound below layers at least two of
-   *  these rather than using just one. */
-  freq: number;
-  /** Filter resonance/narrowness. Higher = more "ringy"/tonal, lower =
-   *  more "thuddy"/broadband. Body layers want low Q (2-4), click layers
-   *  want a bit more (3-6) so they read as a distinct transient. */
-  q: number;
-  filterType?: BiquadFilterType; // defaults to 'bandpass'
-  /** Attack time in seconds. Real material contact is near-instant
-   *  (<=2ms); left adjustable since the very first layer of a bigger
-   *  impact (capture, berserk) sometimes wants a hair softer attack so it
-   *  doesn't click before the noise buffer has any energy in it. */
-  attack?: number;
-}
-
-/** A single resonant-filtered noise burst: white noise (a real physical
- *  contact's actual raw energy) shaped by a bandpass filter (the
- *  material's resonance) and a fast-attack/exponential-decay envelope (the
- *  actual shape of an impact — instant onset, quick decay, no sustain).
- *  This is the core primitive every piece-contact sound below is built
- *  from instead of an oscillator, which is what makes them read as an
- *  object hitting a surface rather than a synth blip. */
-function playImpactLayer(layer: ImpactLayer) {
-  const audioCtx = ensureAudioContext();
-  const start = audioCtx.currentTime + layer.startOffset;
-  const attack = layer.attack ?? 0.002;
-
-  const bufferSize = Math.max(
-    1,
-    Math.ceil(audioCtx.sampleRate * layer.duration),
-  );
-  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
-
-  const source = audioCtx.createBufferSource();
-  source.buffer = buffer;
-
-  const filter = audioCtx.createBiquadFilter();
-  filter.type = layer.filterType ?? "bandpass";
-  filter.frequency.value = layer.freq;
-  filter.Q.value = layer.q;
-
-  const gainNode = audioCtx.createGain();
-  gainNode.gain.setValueAtTime(0, start);
-  gainNode.gain.linearRampToValueAtTime(layer.gain, start + attack);
-  gainNode.gain.exponentialRampToValueAtTime(0.0001, start + layer.duration);
-
-  source.connect(filter);
-  filter.connect(gainNode);
-  gainNode.connect(getOutput(audioCtx));
-  source.start(start);
-  source.stop(start + layer.duration + 0.02);
-}
-
-function playImpact(layers: ImpactLayer[]) {
-  if (!soundEnabled) return;
-  ensureAudioContext();
-  for (const layer of layers) playImpactLayer(layer);
 }
 
 /** Small per-call pitch jitter so repeated moves don't all sound like the
